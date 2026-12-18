@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
+import { Public } from '../auth/auth.decorators.js';
 
 export const REDIS_HEALTH_CLIENT = Symbol('REDIS_HEALTH_CLIENT');
 
@@ -31,6 +32,7 @@ export class HealthController {
   ) {}
 
   @Get()
+  @Public()
   @ApiOperation({ summary: 'Check API, PostgreSQL, and Redis connectivity' })
   @ApiResponse({ status: 200, description: 'All dependencies are healthy' })
   @ApiResponse({

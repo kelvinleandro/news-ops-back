@@ -6,7 +6,7 @@ const databaseUrl =
   process.env.DATABASE_URL ??
   'postgresql://newsops:newsops@localhost:5432/newsops';
 
-export const AppDataSource = new DataSource({
+const AppDataSource = new DataSource({
   type: 'postgres',
   url: databaseUrl,
   entities: [path.join(import.meta.dirname, '../modules/**/*.entity.{ts,js}')],

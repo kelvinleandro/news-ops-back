@@ -5,10 +5,18 @@ import { AppService } from './app.service.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { ArchiveModule } from './modules/archive/archive.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 
 @Module({
-  imports: [AppConfigModule, DatabaseModule, HealthModule],
+  imports: [
+    AppConfigModule,
+    DatabaseModule,
+    AuthModule,
+    ArchiveModule,
+    HealthModule,
+  ],
   controllers: [AppController],
   providers: [
     AppService,
