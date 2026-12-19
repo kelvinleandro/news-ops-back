@@ -5,6 +5,7 @@ import { AppService } from './app.service.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { AgentsModule } from './modules/agents/agents.module.js';
 import { ArchiveModule } from './modules/archive/archive.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { HealthModule } from './modules/health/health.module.js';
@@ -15,6 +16,7 @@ import { HealthModule } from './modules/health/health.module.js';
     DatabaseModule,
     AuthModule,
     ArchiveModule,
+    AgentsModule,
     HealthModule,
   ],
   controllers: [AppController],
