@@ -31,6 +31,27 @@ services:
       timeout: 3s
       retries: 10
 
+  news-ops-back:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: news-ops-back
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-newsops}:${POSTGRES_PASSWORD:-newsops}@postgres:5432/${POSTGRES_DB:-newsops}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - '${PORT:-3000}:3000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:

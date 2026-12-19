@@ -1,132 +1,169 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# NewsOps Back — AI Newsroom Fact-Checking & Verification Copilot
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend built with **NestJS 12**, **LangGraph / LangChain**, **PostgreSQL + `pgvector`**, **BullMQ + Redis**, **MCP Client**, and **Server-Sent Events (SSE)** simulating an internal fact-checking and editorial verification platform for a major newsroom (inspired by Globo / G1 workflows).
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Instead of a generic chatbot, this system executes a **stateful multi-agent verification pipeline** on raw journalistic drafts (**text or PDF**), grounding every verdict in real editorial archive memory (RAG), external Brazilian news portals via **Model Context Protocol (MCP)**, and public government APIs (**IBGE**, **Câmara dos Deputados**, optional **Portal da Transparência**) — finishing with **Human-in-the-Loop** editorial sign-off, role-based access control (`REPORTER` vs. `EDITOR`), immutable audit trails, and per-agent AI observability.
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Architecture & Multi-Agent Pipeline
 
-## Project setup
+```mermaid
+flowchart LR
+  Client["Frontend / Swagger"] -->|POST /verifications or /upload| API["NestJS 12 API"]
+  API -->|202 Accepted + Enqueue| Queue["BullMQ + Redis"]
+  Queue --> Worker["VerificationProcessor"]
+  Worker -->|SSE Progress| SSE["GET /verifications/:id/events"]
 
-```bash
-$ npm install
+  subgraph LangGraph["LangGraph StateGraph"]
+    A["1. Claim Extractor<br/>(Zod Structured Output)"] --> B["2. Editorial Memory<br/>(pgvector RAG)"]
+    B --> C["3. Official & News Sources<br/>(MCP Client + IBGE + Câmara)"]
+    C --> D["4. Legal Risk Reviewer<br/>(Defamation / Right of Reply)"]
+  end
+
+  Worker --> LangGraph
+  LangGraph --> DB[("PostgreSQL 16 + pgvector<br/>claims · evidences · legal_flags<br/>agent_runs · audit_logs")]
+  DB --> Review["Human-in-the-Loop Review<br/>REPORTER / EDITOR RBAC"]
 ```
 
-## Compile and run the project
+### The 4 Specialized AI Agents
+
+| Agent | Responsibility | Key AI Engineering Pattern |
+| --- | --- | --- |
+| **Claim Extractor** (`EXTRACTOR`) | Isolates atomic factual claims, entities, dates, numbers, and literal quotes from raw text or parsed PDFs. | Strict Zod `withStructuredOutput` |
+| **Editorial Memory** (`EDITORIAL_MEMORY`) | Queries the internal newsroom archive in `pgvector` (cosine similarity + lexical boost) to surface prior coverage and **historical contradictions** with exact article citations. | RAG + grounding + `INSUFFICIENT_EVIDENCE` short-circuit |
+| **Official & News Sources** (`OFFICIAL_SOURCES`) | Combines an **MCP Client** (`@langchain/mcp-adapters`) connected to an external Brazilian news portals MCP server (G1, Metrópoles, etc.) with real public APIs (**IBGE**, **Câmara dos Deputados**, optional **Portal da Transparência**). | Bounded tool-calling loop + graceful MCP degradation + anti-hallucination |
+| **Legal Risk Reviewer** (`LEGAL_RISK`) | Flags calumny, defamation, unverified accusations, and missing right-of-reply (*"outro lado"*), classifying risk as `LOW`, `MEDIUM`, or `HIGH`. | Policy-driven risk classification tied to RBAC approval gates |
+
+---
+
+## Key Engineering Highlights
+
+- **Asynchronous Job Processing:** `POST /verifications` and `POST /verifications/upload` return `202 Accepted` immediately and enqueue idempotent BullMQ jobs with exponential backoff.
+- **Real-Time Progress Streaming (SSE):** `GET /verifications/:id/events` emits live stage transitions (`EXTRACTING_CLAIMS` → `CHECKING_ARCHIVE` → `CHECKING_OFFICIAL_SOURCES` → `ASSESSING_LEGAL_RISK` → `AWAITING_REVIEW`).
+- **Human-in-the-Loop & Lightweight RBAC:** Seeded `REPORTER` and `EDITOR` accounts using HS256 JWT (`jose`) and timing-safe `crypto.scrypt` password verification. Verifications flagged with `overallLegalRisk = HIGH` **block `REPORTER` approval (`403 Forbidden`)** and require `EDITOR` sign-off.
+- **Immutable Audit Trail:** `audit_logs` is strictly append-only, recording a snapshot of what the AI suggested (`aiSnapshot`) alongside the human decision (`humanDecision`), actor, role, and rationale.
+- **AI Observability (V1):** Every agent node records model, `promptTokens`, `completionTokens`, dynamic USD cost via `@pydantic/genai-prices`, `latencyMs`, and `toolCalls` in `agent_runs` — exposed via `GET /verifications/:id/telemetry`.
+
+---
+
+## Tech Stack
+
+- **Runtime & Language:** Node.js 24 (ESM), TypeScript 6
+- **Backend Framework:** NestJS 12, `StandardSchemaValidationPipe` (Zod v4), `@nestjs/swagger`
+- **Database & Vector Search:** PostgreSQL 16 + `pgvector`, TypeORM (explicit migrations, `synchronize: false`)
+- **Queue & Streaming:** Redis 7, BullMQ (`@nestjs/bullmq`), Native NestJS SSE
+- **AI & Tooling:** LangGraph (`@langchain/langgraph`), LangChain OpenAI (`@langchain/openai`), `@langchain/mcp-adapters`, `@pydantic/genai-prices`, `unpdf`
+- **Testing & Quality:** Vitest 4, Supertest 7, `oxlint --type-aware`, Prettier 3
+
+---
+
+## Quick Start (Local Docker)
+
+### 1. Configure Environment Variables
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+cp .env.example .env
 ```
 
-## Run tests
+Edit `.env` and set your `OPENAI_API_KEY` (and optional external MCP server settings).
+
+### 2. Run Everything with Docker Compose
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+docker compose up --build
 ```
 
-## Deployment
+This starts `postgres` (`pgvector/pgvector:pg16`), `redis` (`redis:7-alpine`), and `news-ops-back`, automatically running migrations and idempotent seeds on startup.
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+### Or Run Infra in Docker + API in Watch Mode (Dev)
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+docker compose up -d postgres redis
+npm install
+npm run migration:run
+npm run db:seed
+npm run start:dev
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+- **Swagger UI:** `http://localhost:3000/docs`
+- **Healthcheck:** `GET http://localhost:3000/health`
 
-## Observability
+---
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+## Seed Credentials (Local Demo)
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
+| Role | Email | Password | Permissions |
+| --- | --- | --- | --- |
+| `REPORTER` | `reporter@newsops.local` | `Reporter123!` | Submit text/PDF verifications, view SSE/results, approve `LOW`/`MEDIUM` risk |
+| `EDITOR` | `editor@newsops.local` | `Editor123!` | All reporter permissions + ingest archive articles + approve `HIGH` risk + reject verifications |
 
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
+The seed also loads 4 curated Brazilian journalistic articles into `editorial_articles` / `editorial_chunks` (including a 2024 interview with *Secretário Carlos Mendes* designed to demonstrate RAG historical contradiction detection).
 
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+---
+
+## External News MCP Server Integration
+
+To connect your external Brazilian news portals MCP server (via `stdio` or `http`), configure `.env`:
+
+```env
+MCP_NEWS_ENABLED=true
+MCP_NEWS_TRANSPORT=stdio
+MCP_NEWS_COMMAND=uv
+MCP_NEWS_ARGS=["--directory", "/path/to/news-mcp", "run", "python", "-m", "src.server"]
+```
+
+If the MCP server is disabled or unreachable, `McpNewsClientService` logs a warning and degrades gracefully so the verification pipeline continues with official APIs and internal RAG.
+
+---
+
+## API Endpoints
+
+| Method | Endpoint | Auth / Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Public | Checks API, PostgreSQL, and Redis health |
+| `POST` | `/auth/login` | Public | Authenticate with email/password, returns HS256 JWT |
+| `GET` | `/auth/me` | Authenticated | Current authenticated user profile |
+| `POST` | `/archive/articles` | `EDITOR` | Ingest article into `pgvector` archive (chunking + embeddings) |
+| `GET` | `/archive/search?q=...` | Authenticated | Semantic + lexical search over the editorial archive |
+| `POST` | `/verifications` | `REPORTER`, `EDITOR` | Submit raw text for async verification (`202 Accepted`) |
+| `POST` | `/verifications/upload` | `REPORTER`, `EDITOR` | Upload PDF (`multipart/form-data`, max 10 MB, `202 Accepted`) |
+| `GET` | `/verifications` | Authenticated | Paginated list of verifications (filter by `status` / `risk`) |
+| `GET` | `/verifications/:id` | Authenticated | Full verification details, claims, evidences, legal flags & telemetry summary |
+| `GET` | `/verifications/:id/events` | Authenticated | Real-time SSE stream of pipeline stage progress |
+| `POST` | `/verifications/:id/review` | `REPORTER`, `EDITOR` | Submit Human-in-the-Loop decision (`HIGH` risk requires `EDITOR`) |
+| `GET` | `/verifications/:id/audit` | Authenticated | Immutable chronological audit log (`aiSnapshot` vs. `humanDecision`) |
+| `GET` | `/verifications/:id/telemetry` | Authenticated | Per-agent token usage, dynamic USD cost, latency, and tool calls |
+
+---
+
+## Testing & Quality Commands
+
+All automated unit and E2E tests are deterministic and mock external LLM/API boundaries (zero paid OpenAI calls in CI/test runs):
 
 ```bash
-$ npx @nestjs/observe link
+npm run lint        # oxlint --type-aware
+npm run build       # nest build
+npm test            # Vitest unit tests
+npm run test:cov    # Unit tests with V8 coverage
+npm run test:e2e    # Supertest E2E suite
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+---
 
-Or do it by hand:
+## Project Structure
 
-```bash
-$ npm install @nestjs/observe
+```text
+src/
+├── main.ts                # Bootstrap, CORS, shutdown hooks, Swagger (/docs)
+├── app.module.ts          # Root module (BullMQ, global Zod pipe, exception filter)
+├── config/                # Zod env validation & AppConfigModule
+├── database/              # TypeORM DataSource, migrations, and idempotent seeds
+├── common/                # Global HttpExceptionFilter
+└── modules/
+    ├── health/            # GET /health (Postgres + Redis)
+    ├── auth/              # JWT auth, scrypt hashing, global guards & @Roles()
+    ├── archive/           # Editorial RAG (chunking, OpenAI embeddings, pgvector)
+    ├── agents/            # LangGraph StateGraph, 4 agents, MCP client, IBGE/Câmara tools, telemetry
+    └── verifications/     # PDF parser, BullMQ worker, SSE stream, review, audit & telemetry API
 ```
-
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
