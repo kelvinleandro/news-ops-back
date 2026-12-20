@@ -1,15 +1,11 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type {
   VerificationGraphState,
   VerificationGraphUpdate,
 } from '../graph/verification.state.js';
 import { type AgentChatModel, FAST_CHAT_MODEL } from '../llm.provider.js';
 import { extractedClaimsOutputSchema } from '../schemas/agent-outputs.schema.js';
-import {
-  buildAgentRunTelemetry,
-  extractTokenUsage,
-} from '../telemetry.util.js';
 
 const EXTRACTOR_SYSTEM_PROMPT = `Você é o Agente Extrator de uma redação jornalística profissional (estilo Globo/G1).
 Sua tarefa é ler o material bruto enviado por um repórter e isolar APENAS afirmações factuais verificáveis (declarações atribuídas, números, datas, valores, decisões públicas, fatos históricos).
@@ -21,6 +17,8 @@ Regras estritas:
 
 @Injectable()
 export class ClaimExtractorNode {
+  private readonly logger = new Logger(ClaimExtractorNode.name);
+
   constructor(
     @Inject(FAST_CHAT_MODEL)
     private readonly fastModel: AgentChatModel,
@@ -29,54 +27,24 @@ export class ClaimExtractorNode {
   async execute(
     state: VerificationGraphState,
   ): Promise<VerificationGraphUpdate> {
-    const startedAt = Date.now();
-
     try {
       const structuredModel = this.fastModel.model.withStructuredOutput(
         extractedClaimsOutputSchema,
-        { includeRaw: true },
       );
 
-      const response = await structuredModel.invoke([
+      const parsed = await structuredModel.invoke([
         new SystemMessage(EXTRACTOR_SYSTEM_PROMPT),
         new HumanMessage(
           `Título da pauta: ${state.title}\n\nMaterial bruto:\n${state.rawText}`,
         ),
       ]);
 
-      const { promptTokens, completionTokens } = extractTokenUsage(
-        response.raw,
-      );
-
-      return {
-        claims: response.parsed.claims,
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EXTRACTOR',
-            model: this.fastModel.modelName,
-            status: 'SUCCESS',
-            startedAt,
-            promptTokens,
-            completionTokens,
-          }),
-        ],
-      };
+      return { claims: parsed.claims };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-
-      return {
-        claims: [],
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EXTRACTOR',
-            model: this.fastModel.modelName,
-            status: 'FAILED',
-            startedAt,
-            errorMessage,
-          }),
-        ],
-      };
+      this.logger.error(
+        `Claim extraction failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { claims: [] };
     }
   }
 }

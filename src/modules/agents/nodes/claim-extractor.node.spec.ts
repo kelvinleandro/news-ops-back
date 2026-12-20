@@ -13,29 +13,23 @@ function createBaseState(): VerificationGraphState {
     claimAssessments: {},
     evidences: [],
     legalRisk: null,
-    agentRuns: [],
   };
 }
 
 describe('ClaimExtractorNode', () => {
-  it('extracts structured claims and records telemetry', async () => {
+  it('extracts structured claims from raw text', async () => {
     const invoke = vi.fn().mockResolvedValue({
-      parsed: {
-        claims: [
-          {
-            claimText:
-              'Carlos Mendes afirmou que sempre apoiou a privatização da companhia estadual de saneamento.',
-            category: 'POLITICS',
-            entities: ['Carlos Mendes', 'Companhia Estadual de Saneamento'],
-            dates: [],
-            numbers: [],
-            sourceQuote: 'sempre apoiou a privatização',
-          },
-        ],
-      },
-      raw: {
-        usage_metadata: { input_tokens: 150, output_tokens: 60 },
-      },
+      claims: [
+        {
+          claimText:
+            'Carlos Mendes afirmou que sempre apoiou a privatização da companhia estadual de saneamento.',
+          category: 'POLITICS',
+          entities: ['Carlos Mendes', 'Companhia Estadual de Saneamento'],
+          dates: [],
+          numbers: [],
+          sourceQuote: 'sempre apoiou a privatização',
+        },
+      ],
     });
 
     const fastModel = {
@@ -50,17 +44,9 @@ describe('ClaimExtractorNode', () => {
 
     expect(result.claims).toHaveLength(1);
     expect(result.claims?.[0].category).toBe('POLITICS');
-    expect(result.agentRuns).toHaveLength(1);
-    expect(result.agentRuns?.[0]).toMatchObject({
-      agentName: 'EXTRACTOR',
-      model: 'gpt-4o-mini',
-      status: 'SUCCESS',
-      promptTokens: 150,
-      completionTokens: 60,
-    });
   });
 
-  it('records FAILED telemetry without crashing when LLM throws', async () => {
+  it('returns empty claims safely without crashing when LLM throws', async () => {
     const invoke = vi.fn().mockRejectedValue(new Error('OpenAI rate limit'));
     const fastModel = {
       modelName: 'gpt-4o-mini',
@@ -73,10 +59,5 @@ describe('ClaimExtractorNode', () => {
     const result = await node.execute(createBaseState());
 
     expect(result.claims).toEqual([]);
-    expect(result.agentRuns?.[0]).toMatchObject({
-      agentName: 'EXTRACTOR',
-      status: 'FAILED',
-      errorMessage: 'OpenAI rate limit',
-    });
   });
 });

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ArchiveModule } from '../archive/archive.module.js';
+import { LangfuseTracingService } from './langfuse-tracing.service.js';
 import { agentChatModelProviders } from './llm.provider.js';
 import { ClaimExtractorNode } from './nodes/claim-extractor.node.js';
 import { EditorialMemoryNode } from './nodes/editorial-memory.node.js';
@@ -12,6 +13,7 @@ import { VerificationGraphService } from './verification-graph.service.js';
   imports: [ArchiveModule],
   providers: [
     ...agentChatModelProviders,
+    LangfuseTracingService,
     McpNewsClientService,
     ClaimExtractorNode,
     EditorialMemoryNode,

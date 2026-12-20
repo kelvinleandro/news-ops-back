@@ -4,6 +4,7 @@ import {
   type VerificationGraphState,
   VerificationStateAnnotation,
 } from './graph/verification.state.js';
+import { LangfuseTracingService } from './langfuse-tracing.service.js';
 import { ClaimExtractorNode } from './nodes/claim-extractor.node.js';
 import { EditorialMemoryNode } from './nodes/editorial-memory.node.js';
 import { LegalRiskNode } from './nodes/legal-risk.node.js';
@@ -17,6 +18,7 @@ export type VerificationPipelineStage =
 
 export interface VerificationGraphInput {
   verificationId: string;
+  userId?: string;
   title: string;
   rawText: string;
 }
@@ -35,6 +37,7 @@ export class VerificationGraphService {
     private readonly editorialMemory: EditorialMemoryNode,
     private readonly officialSources: OfficialSourcesNode,
     private readonly legalRisk: LegalRiskNode,
+    private readonly langfuseTracing: LangfuseTracingService,
   ) {}
 
   async run(
@@ -86,10 +89,24 @@ export class VerificationGraphService {
       .addEdge('legal_risk', END)
       .compile();
 
-    return graph.invoke({
+    const langfuseCallbacks = this.langfuseTracing.getCallbacks({
       verificationId: input.verificationId,
-      title: input.title,
-      rawText: input.rawText,
+      userId: input.userId,
     });
+
+    try {
+      return await graph.invoke(
+        {
+          verificationId: input.verificationId,
+          title: input.title,
+          rawText: input.rawText,
+        },
+        langfuseCallbacks.length > 0
+          ? { callbacks: langfuseCallbacks }
+          : undefined,
+      );
+    } finally {
+      await this.langfuseTracing.flush();
+    }
   }
 }

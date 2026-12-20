@@ -23,7 +23,6 @@ function createStateWithClaim(): VerificationGraphState {
     claimAssessments: {},
     evidences: [],
     legalRisk: null,
-    agentRuns: [],
   };
 }
 
@@ -44,8 +43,6 @@ describe('EditorialMemoryNode', () => {
 
     expect(withStructuredOutput).not.toHaveBeenCalled();
     expect(result.claimAssessments?.[0].verdict).toBe('INSUFFICIENT_EVIDENCE');
-    expect(result.agentRuns?.[0].status).toBe('SUCCESS');
-    expect(result.agentRuns?.[0].toolCalls).toHaveLength(1);
   });
 
   it('detects historical contradiction and cites the exact archive article', async () => {
@@ -65,20 +62,17 @@ describe('EditorialMemoryNode', () => {
     } as unknown as ArchiveService;
 
     const invoke = vi.fn().mockResolvedValue({
-      parsed: {
-        assessments: [
-          {
-            claimIndex: 0,
-            verdict: 'CONTRADICTED',
-            confidence: 0.95,
-            contradictionDetected: true,
-            summary:
-              'Em março de 2024, o secretário afirmou ser totalmente contra a privatização.',
-            citedArticleIds: ['art-2024'],
-          },
-        ],
-      },
-      raw: { usage_metadata: { input_tokens: 220, output_tokens: 90 } },
+      assessments: [
+        {
+          claimIndex: 0,
+          verdict: 'CONTRADICTED',
+          confidence: 0.95,
+          contradictionDetected: true,
+          summary:
+            'Em março de 2024, o secretário afirmou ser totalmente contra a privatização.',
+          citedArticleIds: ['art-2024'],
+        },
+      ],
     });
 
     const fastModel = {
@@ -97,6 +91,5 @@ describe('EditorialMemoryNode', () => {
       supportsClaim: false,
       contradictionDetected: true,
     });
-    expect(result.agentRuns?.[0].promptTokens).toBe(220);
   });
 });

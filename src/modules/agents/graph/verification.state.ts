@@ -5,7 +5,6 @@ import type {
   ExtractedClaim,
   LegalRiskOutput,
 } from '../schemas/agent-outputs.schema.js';
-import type { AgentRunTelemetry } from '../telemetry.util.js';
 
 export interface CollectedEvidence {
   claimIndex: number;
@@ -44,10 +43,6 @@ export const VerificationStateAnnotation = Annotation.Root({
   legalRisk: Annotation<LegalRiskOutput | null>({
     reducer: (_prev, next) => next,
     default: () => null,
-  }),
-  agentRuns: Annotation<AgentRunTelemetry[]>({
-    reducer: (prev, next) => [...prev, ...next],
-    default: () => [],
   }),
 });
 

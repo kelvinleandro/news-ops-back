@@ -6,7 +6,7 @@ import {
   ToolMessage,
 } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../../../config/env.schema.js';
 import type {
@@ -17,11 +17,6 @@ import type {
 } from '../graph/verification.state.js';
 import { type AgentChatModel, FAST_CHAT_MODEL } from '../llm.provider.js';
 import { officialSourcesOutputSchema } from '../schemas/agent-outputs.schema.js';
-import {
-  buildAgentRunTelemetry,
-  extractTokenUsage,
-  type ToolCallTelemetry,
-} from '../telemetry.util.js';
 import { McpNewsClientService } from '../tools/mcp-news-client.service.js';
 import { createOfficialApiTools } from '../tools/official-apis.tools.js';
 
@@ -42,6 +37,8 @@ Regras anti-alucinação:
 
 @Injectable()
 export class OfficialSourcesNode {
+  private readonly logger = new Logger(OfficialSourcesNode.name);
+
   constructor(
     @Inject(FAST_CHAT_MODEL)
     private readonly fastModel: AgentChatModel,
@@ -52,24 +49,9 @@ export class OfficialSourcesNode {
   async execute(
     state: VerificationGraphState,
   ): Promise<VerificationGraphUpdate> {
-    const startedAt = Date.now();
-
     if (state.claims.length === 0) {
-      return {
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'OFFICIAL_SOURCES',
-            model: this.fastModel.modelName,
-            status: 'SKIPPED',
-            startedAt,
-          }),
-        ],
-      };
+      return {};
     }
-
-    const toolCallsTelemetry: ToolCallTelemetry[] = [];
-    let totalPromptTokens = 0;
-    let totalCompletionTokens = 0;
 
     try {
       const mcpTools = await this.mcpNewsClient.getTools();
@@ -116,10 +98,6 @@ export class OfficialSourcesNode {
           const aiMessage = (await modelWithTools.invoke(
             messages,
           )) as AIMessage;
-          const usage = extractTokenUsage(aiMessage);
-          totalPromptTokens += usage.promptTokens;
-          totalCompletionTokens += usage.completionTokens;
-
           messages.push(aiMessage);
 
           const pendingCalls = aiMessage.tool_calls ?? [];
@@ -129,22 +107,16 @@ export class OfficialSourcesNode {
 
           for (const call of pendingCalls) {
             const toolInstance = toolsByName.get(call.name);
-            const callStart = Date.now();
             const args = (call.args ?? {}) as Record<string, unknown>;
 
             if (!toolInstance) {
-              const errMsg = `Unknown tool "${call.name}"`;
-              toolCallsTelemetry.push({
-                toolName: call.name,
-                args,
-                ok: false,
-                durationMs: 0,
-                error: errMsg,
-              });
               messages.push(
                 new ToolMessage({
                   tool_call_id: call.id ?? call.name,
-                  content: JSON.stringify({ ok: false, error: errMsg }),
+                  content: JSON.stringify({
+                    ok: false,
+                    error: `Unknown tool "${call.name}"`,
+                  }),
                 }),
               );
               continue;
@@ -157,12 +129,6 @@ export class OfficialSourcesNode {
                   ? rawOutput
                   : JSON.stringify(rawOutput);
 
-              toolCallsTelemetry.push({
-                toolName: call.name,
-                args,
-                ok: true,
-                durationMs: Math.max(0, Date.now() - callStart),
-              });
               collectedToolOutputs.push({
                 toolName: call.name,
                 args,
@@ -177,13 +143,6 @@ export class OfficialSourcesNode {
             } catch (error) {
               const errMsg =
                 error instanceof Error ? error.message : String(error);
-              toolCallsTelemetry.push({
-                toolName: call.name,
-                args,
-                ok: false,
-                durationMs: Math.max(0, Date.now() - callStart),
-                error: errMsg,
-              });
               messages.push(
                 new ToolMessage({
                   tool_call_id: call.id ?? call.name,
@@ -196,27 +155,14 @@ export class OfficialSourcesNode {
       }
 
       if (collectedToolOutputs.length === 0) {
-        return {
-          agentRuns: [
-            buildAgentRunTelemetry({
-              agentName: 'OFFICIAL_SOURCES',
-              model: this.fastModel.modelName,
-              status: 'SUCCESS',
-              startedAt,
-              promptTokens: totalPromptTokens,
-              completionTokens: totalCompletionTokens,
-              toolCalls: toolCallsTelemetry,
-            }),
-          ],
-        };
+        return {};
       }
 
       const structuredModel = this.fastModel.model.withStructuredOutput(
         officialSourcesOutputSchema,
-        { includeRaw: true },
       );
 
-      const synthesisResponse = await structuredModel.invoke([
+      const parsed = await structuredModel.invoke([
         new SystemMessage(SYNTHESIS_PROMPT),
         new HumanMessage(
           JSON.stringify(
@@ -230,14 +176,10 @@ export class OfficialSourcesNode {
         ),
       ]);
 
-      const synthesisUsage = extractTokenUsage(synthesisResponse.raw);
-      totalPromptTokens += synthesisUsage.promptTokens;
-      totalCompletionTokens += synthesisUsage.completionTokens;
-
       const updatedAssessments: Record<number, ClaimVerdictSummary> = {};
       const evidences: CollectedEvidence[] = [];
 
-      for (const assessment of synthesisResponse.parsed.assessments) {
+      for (const assessment of parsed.assessments) {
         const existing = state.claimAssessments[assessment.claimIndex];
         const shouldKeepExisting =
           existing &&
@@ -267,37 +209,12 @@ export class OfficialSourcesNode {
         }
       }
 
-      return {
-        claimAssessments: updatedAssessments,
-        evidences,
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'OFFICIAL_SOURCES',
-            model: this.fastModel.modelName,
-            status: 'SUCCESS',
-            startedAt,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            toolCalls: toolCallsTelemetry,
-          }),
-        ],
-      };
+      return { claimAssessments: updatedAssessments, evidences };
     } catch (error) {
-      return {
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'OFFICIAL_SOURCES',
-            model: this.fastModel.modelName,
-            status: 'FAILED',
-            startedAt,
-            promptTokens: totalPromptTokens,
-            completionTokens: totalCompletionTokens,
-            toolCalls: toolCallsTelemetry,
-            errorMessage:
-              error instanceof Error ? error.message : String(error),
-          }),
-        ],
-      };
+      this.logger.error(
+        `Official sources check failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return {};
     }
   }
 }

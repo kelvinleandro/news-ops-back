@@ -1,5 +1,5 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   type ArchiveSearchHit,
   ArchiveService,
@@ -12,11 +12,6 @@ import type {
 } from '../graph/verification.state.js';
 import { type AgentChatModel, FAST_CHAT_MODEL } from '../llm.provider.js';
 import { editorialMemoryOutputSchema } from '../schemas/agent-outputs.schema.js';
-import {
-  buildAgentRunTelemetry,
-  extractTokenUsage,
-  type ToolCallTelemetry,
-} from '../telemetry.util.js';
 
 const MIN_SIMILARITY_SCORE = 0.45;
 
@@ -31,6 +26,8 @@ Regras estritas:
 
 @Injectable()
 export class EditorialMemoryNode {
+  private readonly logger = new Logger(EditorialMemoryNode.name);
+
   constructor(
     @Inject(FAST_CHAT_MODEL)
     private readonly fastModel: AgentChatModel,
@@ -40,28 +37,15 @@ export class EditorialMemoryNode {
   async execute(
     state: VerificationGraphState,
   ): Promise<VerificationGraphUpdate> {
-    const startedAt = Date.now();
-
     if (state.claims.length === 0) {
-      return {
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EDITORIAL_MEMORY',
-            model: this.fastModel.modelName,
-            status: 'SKIPPED',
-            startedAt,
-          }),
-        ],
-      };
+      return {};
     }
 
-    const toolCalls: ToolCallTelemetry[] = [];
     const hitsByClaim = new Map<number, ArchiveSearchHit[]>();
     const allHitsByArticleId = new Map<string, ArchiveSearchHit>();
 
     for (let i = 0; i < state.claims.length; i += 1) {
       const claim = state.claims[i];
-      const searchStart = Date.now();
       try {
         const hits = await this.archiveService.searchSimilar(
           claim.claimText,
@@ -74,21 +58,11 @@ export class EditorialMemoryNode {
         for (const hit of relevant) {
           allHitsByArticleId.set(hit.articleId, hit);
         }
-        toolCalls.push({
-          toolName: 'archive_rag_search',
-          args: { claimIndex: i, query: claim.claimText.slice(0, 120) },
-          ok: true,
-          durationMs: Math.max(0, Date.now() - searchStart),
-        });
       } catch (error) {
+        this.logger.warn(
+          `Archive RAG search failed for claim #${i}: ${error instanceof Error ? error.message : String(error)}`,
+        );
         hitsByClaim.set(i, []);
-        toolCalls.push({
-          toolName: 'archive_rag_search',
-          args: { claimIndex: i },
-          ok: false,
-          durationMs: Math.max(0, Date.now() - searchStart),
-          error: error instanceof Error ? error.message : String(error),
-        });
       }
     }
 
@@ -108,24 +82,12 @@ export class EditorialMemoryNode {
         };
       });
 
-      return {
-        claimAssessments: fallbackAssessments,
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EDITORIAL_MEMORY',
-            model: this.fastModel.modelName,
-            status: 'SUCCESS',
-            startedAt,
-            toolCalls,
-          }),
-        ],
-      };
+      return { claimAssessments: fallbackAssessments };
     }
 
     try {
       const structuredModel = this.fastModel.model.withStructuredOutput(
         editorialMemoryOutputSchema,
-        { includeRaw: true },
       );
 
       const promptPayload = state.claims.map((claim, index) => ({
@@ -140,19 +102,15 @@ export class EditorialMemoryNode {
         })),
       }));
 
-      const response = await structuredModel.invoke([
+      const parsed = await structuredModel.invoke([
         new SystemMessage(EDITORIAL_MEMORY_SYSTEM_PROMPT),
         new HumanMessage(JSON.stringify(promptPayload, null, 2)),
       ]);
 
-      const { promptTokens, completionTokens } = extractTokenUsage(
-        response.raw,
-      );
-
       const claimAssessments: Record<number, ClaimVerdictSummary> = {};
       const evidences: CollectedEvidence[] = [];
 
-      for (const assessment of response.parsed.assessments) {
+      for (const assessment of parsed.assessments) {
         claimAssessments[assessment.claimIndex] = {
           claimIndex: assessment.claimIndex,
           verdict: assessment.verdict,
@@ -187,35 +145,12 @@ export class EditorialMemoryNode {
         }
       }
 
-      return {
-        claimAssessments,
-        evidences,
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EDITORIAL_MEMORY',
-            model: this.fastModel.modelName,
-            status: 'SUCCESS',
-            startedAt,
-            promptTokens,
-            completionTokens,
-            toolCalls,
-          }),
-        ],
-      };
+      return { claimAssessments, evidences };
     } catch (error) {
-      return {
-        agentRuns: [
-          buildAgentRunTelemetry({
-            agentName: 'EDITORIAL_MEMORY',
-            model: this.fastModel.modelName,
-            status: 'FAILED',
-            startedAt,
-            toolCalls,
-            errorMessage:
-              error instanceof Error ? error.message : String(error),
-          }),
-        ],
-      };
+      this.logger.error(
+        `Editorial memory evaluation failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return {};
     }
   }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { LangfuseTracingService } from './langfuse-tracing.service.js';
 import type { ClaimExtractorNode } from './nodes/claim-extractor.node.js';
 import type { EditorialMemoryNode } from './nodes/editorial-memory.node.js';
 import type { LegalRiskNode } from './nodes/legal-risk.node.js';
@@ -9,7 +10,7 @@ import {
 } from './verification-graph.service.js';
 
 describe('VerificationGraphService', () => {
-  it('executes all 4 LangGraph nodes in order, emits stage callbacks, and aggregates state', async () => {
+  it('executes all 4 LangGraph nodes in order, emits stage callbacks, and flushes Langfuse', async () => {
     const claimExtractor = {
       execute: vi.fn().mockResolvedValue({
         claims: [
@@ -20,18 +21,6 @@ describe('VerificationGraphService', () => {
             dates: [],
             numbers: [],
             sourceQuote: 'sempre apoiou a privatização',
-          },
-        ],
-        agentRuns: [
-          {
-            agentName: 'EXTRACTOR',
-            model: 'gpt-4o-mini',
-            status: 'SUCCESS',
-            promptTokens: 100,
-            completionTokens: 50,
-            estimatedCostUsd: 0.000045,
-            latencyMs: 12,
-            toolCalls: [],
           },
         ],
       }),
@@ -58,18 +47,6 @@ describe('VerificationGraphService', () => {
             contradictionDetected: true,
           },
         ],
-        agentRuns: [
-          {
-            agentName: 'EDITORIAL_MEMORY',
-            model: 'gpt-4o-mini',
-            status: 'SUCCESS',
-            promptTokens: 200,
-            completionTokens: 80,
-            estimatedCostUsd: 0.000078,
-            latencyMs: 35,
-            toolCalls: [],
-          },
-        ],
       }),
     } as unknown as EditorialMemoryNode;
 
@@ -84,25 +61,6 @@ describe('VerificationGraphService', () => {
             excerpt: 'Trecho recuperado via servidor MCP.',
             supportsClaim: false,
             contradictionDetected: true,
-          },
-        ],
-        agentRuns: [
-          {
-            agentName: 'OFFICIAL_SOURCES',
-            model: 'gpt-4o-mini',
-            status: 'SUCCESS',
-            promptTokens: 180,
-            completionTokens: 70,
-            estimatedCostUsd: 0.000069,
-            latencyMs: 40,
-            toolCalls: [
-              {
-                toolName: 'mcp__brazil_news__search',
-                args: { query: 'Carlos Mendes' },
-                ok: true,
-                durationMs: 25,
-              },
-            ],
           },
         ],
       }),
@@ -123,20 +81,15 @@ describe('VerificationGraphService', () => {
             },
           ],
         },
-        agentRuns: [
-          {
-            agentName: 'LEGAL_RISK',
-            model: 'gpt-4o-mini',
-            status: 'SUCCESS',
-            promptTokens: 250,
-            completionTokens: 90,
-            estimatedCostUsd: 0.000091,
-            latencyMs: 30,
-            toolCalls: [],
-          },
-        ],
       }),
     } as unknown as LegalRiskNode;
+
+    const getCallbacks = vi.fn().mockReturnValue([]);
+    const flush = vi.fn().mockResolvedValue(undefined);
+    const langfuseTracing = {
+      getCallbacks,
+      flush,
+    } as unknown as LangfuseTracingService;
 
     const stages: VerificationPipelineStage[] = [];
     const graphService = new VerificationGraphService(
@@ -144,11 +97,13 @@ describe('VerificationGraphService', () => {
       editorialMemory,
       officialSources,
       legalRisk,
+      langfuseTracing,
     );
 
     const finalState = await graphService.run(
       {
         verificationId: 'ver-1',
+        userId: 'user-1',
         title: 'Contradição sobre saneamento',
         rawText: 'Carlos Mendes disse que sempre apoiou a privatização.',
       },
@@ -167,7 +122,11 @@ describe('VerificationGraphService', () => {
     ]);
     expect(finalState.claims).toHaveLength(1);
     expect(finalState.evidences).toHaveLength(2);
-    expect(finalState.agentRuns).toHaveLength(4);
     expect(finalState.legalRisk?.overallRisk).toBe('HIGH');
+    expect(getCallbacks).toHaveBeenCalledWith({
+      verificationId: 'ver-1',
+      userId: 'user-1',
+    });
+    expect(flush).toHaveBeenCalledTimes(1);
   });
 });
