@@ -4,6 +4,8 @@ Backend built with **NestJS 12**, **LangGraph / LangChain**, **PostgreSQL + `pgv
 
 Instead of a generic chatbot, this system executes a **stateful multi-agent verification pipeline** on raw journalistic drafts (**text or PDF**), grounding every verdict in real editorial archive memory (RAG), external Brazilian news portals via **Model Context Protocol (MCP)**, and public government APIs (**IBGE**, **Câmara dos Deputados**, optional **Portal da Transparência**) — finishing with **Human-in-the-Loop** editorial sign-off, role-based access control (`REPORTER` vs. `EDITOR`), immutable audit trails, and automated **Langfuse + OpenTelemetry** LLM/agent observability.
 
+> **Frontend Companion Repository:** [kelvinleandro/news-ops-front](https://github.com/kelvinleandro/news-ops-front) — web interface for the newsroom verification panel consuming this API and its real-time SSE stream.
+
 ---
 
 ## Architecture & Multi-Agent Pipeline
