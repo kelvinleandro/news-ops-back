@@ -40,6 +40,11 @@ export const envSchema = z.object({
   MCP_NEWS_URL: z.string().optional(),
 
   PORTAL_TRANSPARENCIA_API_KEY: z.string().optional(),
+
+  LANGFUSE_ENABLED: booleanFromEnv,
+  LANGFUSE_PUBLIC_KEY: z.string().optional(),
+  LANGFUSE_SECRET_KEY: z.string().optional(),
+  LANGFUSE_BASE_URL: z.string().default('https://cloud.langfuse.com'),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
