@@ -7,7 +7,6 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, type Repository } from 'typeorm';
 import type { AuthUser } from '../auth/auth.decorators.js';
-import { AgentRun } from './entities/agent-run.entity.js';
 import { type AuditAction, AuditLog } from './entities/audit-log.entity.js';
 import {
   Verification,
@@ -32,8 +31,6 @@ export class VerificationReviewService {
     private readonly verificationsRepository: Repository<Verification>,
     @InjectRepository(AuditLog)
     private readonly auditLogsRepository: Repository<AuditLog>,
-    @InjectRepository(AgentRun)
-    private readonly agentRunsRepository: Repository<AgentRun>,
     private readonly dataSource: DataSource,
     private readonly eventsService: VerificationEventsService,
   ) {}
@@ -141,38 +138,6 @@ export class VerificationReviewService {
     return {
       verificationId,
       logs,
-    };
-  }
-
-  async getTelemetry(verificationId: string) {
-    await this.assertVerificationExists(verificationId);
-
-    const runs = await this.agentRunsRepository.find({
-      where: { verificationId },
-      order: { createdAt: 'ASC' },
-    });
-
-    const summary = runs.reduce(
-      (acc, run) => ({
-        totalPromptTokens: acc.totalPromptTokens + run.promptTokens,
-        totalCompletionTokens: acc.totalCompletionTokens + run.completionTokens,
-        totalEstimatedCostUsd: Number(
-          (acc.totalEstimatedCostUsd + run.estimatedCostUsd).toFixed(6),
-        ),
-        totalLatencyMs: acc.totalLatencyMs + run.latencyMs,
-      }),
-      {
-        totalPromptTokens: 0,
-        totalCompletionTokens: 0,
-        totalEstimatedCostUsd: 0,
-        totalLatencyMs: 0,
-      },
-    );
-
-    return {
-      verificationId,
-      summary,
-      runs,
     };
   }
 

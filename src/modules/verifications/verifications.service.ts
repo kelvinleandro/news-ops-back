@@ -138,11 +138,9 @@ export class VerificationsService {
       relations: {
         claims: { evidences: true },
         legalFlags: true,
-        agentRuns: true,
         auditLogs: true,
       },
       order: {
-        agentRuns: { createdAt: 'ASC' },
         auditLogs: { createdAt: 'ASC' },
       },
     });
@@ -150,23 +148,6 @@ export class VerificationsService {
     if (!verification) {
       throw new NotFoundException(`Verification "${id}" not found`);
     }
-
-    const telemetrySummary = verification.agentRuns.reduce(
-      (acc, run) => ({
-        totalPromptTokens: acc.totalPromptTokens + run.promptTokens,
-        totalCompletionTokens: acc.totalCompletionTokens + run.completionTokens,
-        totalEstimatedCostUsd: Number(
-          (acc.totalEstimatedCostUsd + run.estimatedCostUsd).toFixed(6),
-        ),
-        totalLatencyMs: acc.totalLatencyMs + run.latencyMs,
-      }),
-      {
-        totalPromptTokens: 0,
-        totalCompletionTokens: 0,
-        totalEstimatedCostUsd: 0,
-        totalLatencyMs: 0,
-      },
-    );
 
     return {
       id: verification.id,
@@ -181,11 +162,9 @@ export class VerificationsService {
       createdBy: verification.createdBy,
       claims: verification.claims,
       legalFlags: verification.legalFlags,
-      agentRuns: verification.agentRuns,
       auditLogs: verification.auditLogs,
       createdAt: verification.createdAt,
       updatedAt: verification.updatedAt,
-      telemetrySummary,
     };
   }
 

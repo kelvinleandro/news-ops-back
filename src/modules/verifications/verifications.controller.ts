@@ -138,7 +138,7 @@ export class VerificationsController {
 
   @Get(':id')
   @ApiOperation({
-    summary: 'Get full verification details, claims, evidences, legal flags, and telemetry summary',
+    summary: 'Get full verification details, claims, evidences, legal flags, and audit logs',
   })
   async findOne(@Param('id', { schema: uuidParamSchema }) id: string) {
     return this.verificationsService.getVerificationById(id);
@@ -183,11 +183,5 @@ export class VerificationsController {
   @ApiOperation({ summary: 'Get immutable audit trail (AI snapshot vs. human decisions)' })
   async audit(@Param('id', { schema: uuidParamSchema }) id: string) {
     return this.reviewService.getAuditTrail(id);
-  }
-
-  @Get(':id/telemetry')
-  @ApiOperation({ summary: 'Get per-agent AI observability metrics (tokens, cost, latency, tool calls)' })
-  async telemetry(@Param('id', { schema: uuidParamSchema }) id: string) {
-    return this.reviewService.getTelemetry(id);
   }
 }

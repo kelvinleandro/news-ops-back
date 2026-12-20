@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { Job } from 'bullmq';
 import { DataSource, type Repository } from 'typeorm';
 import { VerificationGraphService } from '../agents/verification-graph.service.js';
-import { AgentRun } from './entities/agent-run.entity.js';
 import { Claim } from './entities/claim.entity.js';
 import { Evidence } from './entities/evidence.entity.js';
 import { LegalFlag } from './entities/legal-flag.entity.js';
@@ -49,6 +48,7 @@ export class VerificationProcessor extends WorkerHost {
       const finalState = await this.graphService.run(
         {
           verificationId: verification.id,
+          userId: verification.createdBy,
           title: verification.title,
           rawText: verification.rawText,
         },
@@ -63,7 +63,6 @@ export class VerificationProcessor extends WorkerHost {
         // Idempotent cleanup in case BullMQ retries a previously interrupted attempt
         await manager.delete(Claim, { verificationId: verification.id });
         await manager.delete(LegalFlag, { verificationId: verification.id });
-        await manager.delete(AgentRun, { verificationId: verification.id });
 
         const savedClaims: Claim[] = [];
         for (let i = 0; i < finalState.claims.length; i += 1) {
@@ -112,22 +111,6 @@ export class VerificationProcessor extends WorkerHost {
             requiresRightOfReply: flag.requiresRightOfReply,
           });
           await manager.save(LegalFlag, flagEntity);
-        }
-
-        for (const run of finalState.agentRuns) {
-          const runEntity = manager.create(AgentRun, {
-            verificationId: verification.id,
-            agentName: run.agentName,
-            model: run.model,
-            status: run.status,
-            promptTokens: run.promptTokens,
-            completionTokens: run.completionTokens,
-            estimatedCostUsd: run.estimatedCostUsd,
-            latencyMs: run.latencyMs,
-            toolCalls: run.toolCalls,
-            errorMessage: run.errorMessage ?? null,
-          });
-          await manager.save(AgentRun, runEntity);
         }
 
         await manager.update(

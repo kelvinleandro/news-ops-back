@@ -12,7 +12,6 @@ import {
 } from 'typeorm';
 import type { LegalRiskLevel } from '../../agents/schemas/agent-outputs.schema.js';
 import { User } from '../../auth/entities/user.entity.js';
-import { AgentRun } from './agent-run.entity.js';
 import { AuditLog } from './audit-log.entity.js';
 import { Claim } from './claim.entity.js';
 import { LegalFlag } from './legal-flag.entity.js';
@@ -82,9 +81,6 @@ export class Verification {
 
   @OneToMany(() => LegalFlag, (flag) => flag.verification)
   legalFlags: Relation<LegalFlag>[];
-
-  @OneToMany(() => AgentRun, (run) => run.verification)
-  agentRuns: Relation<AgentRun>[];
 
   @OneToMany(() => AuditLog, (log) => log.verification)
   auditLogs: Relation<AuditLog>[];

@@ -12,11 +12,12 @@ import { VerificationProcessor } from './verification.processor.js';
 import type { VerifyJobPayload } from './verifications.service.js';
 
 describe('VerificationProcessor', () => {
-  it('runs the LangGraph pipeline, persists claims/evidences/telemetry, and emits SSE events', async () => {
+  it('runs the LangGraph pipeline, persists claims/evidences/legalFlags, and emits SSE events', async () => {
     const update = vi.fn().mockResolvedValue({ affected: 1 });
     const verificationsRepo = {
       findOne: vi.fn().mockResolvedValue({
         id: 'ver-1',
+        createdBy: 'user-1',
         title: 'Pauta Teste',
         rawText: 'Texto para verificação.',
       }),
@@ -99,18 +100,6 @@ describe('VerificationProcessor', () => {
                 },
               ],
             },
-            agentRuns: [
-              {
-                agentName: 'EXTRACTOR',
-                model: 'gpt-4o-mini',
-                status: 'SUCCESS',
-                promptTokens: 100,
-                completionTokens: 50,
-                estimatedCostUsd: 0.000045,
-                latencyMs: 25,
-                toolCalls: [],
-              },
-            ],
           };
         },
       ),
@@ -131,7 +120,7 @@ describe('VerificationProcessor', () => {
       data: { verificationId: 'ver-1' },
     } as Job<VerifyJobPayload>);
 
-    expect(manager.save).toHaveBeenCalledTimes(4);
+    expect(manager.save).toHaveBeenCalledTimes(3);
     expect(manager.update).toHaveBeenCalledWith(
       expect.anything(),
       { id: 'ver-1' },

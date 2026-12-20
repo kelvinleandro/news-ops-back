@@ -2,7 +2,6 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { DataSource, Repository } from 'typeorm';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../auth/auth.decorators.js';
-import type { AgentRun } from './entities/agent-run.entity.js';
 import type { AuditLog } from './entities/audit-log.entity.js';
 import type { Verification } from './entities/verification.entity.js';
 import { VerificationEventsService } from './verification-events.service.js';
@@ -36,7 +35,6 @@ function makeVerification(overrides: Partial<Verification> = {}): Verification {
     createdBy: reporter.id,
     claims: [{ verdict: 'CONTRADICTED' }] as Verification['claims'],
     legalFlags: [{ severity: 'HIGH' }] as Verification['legalFlags'],
-    agentRuns: [],
     auditLogs: [],
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -53,7 +51,6 @@ describe('VerificationReviewService', () => {
     const service = new VerificationReviewService(
       verRepo,
       {} as Repository<AuditLog>,
-      {} as Repository<AgentRun>,
       {} as DataSource,
       new VerificationEventsService(),
     );
@@ -77,7 +74,6 @@ describe('VerificationReviewService', () => {
     const service = new VerificationReviewService(
       verRepo,
       {} as Repository<AuditLog>,
-      {} as Repository<AgentRun>,
       {} as DataSource,
       new VerificationEventsService(),
     );
@@ -114,7 +110,6 @@ describe('VerificationReviewService', () => {
     const service = new VerificationReviewService(
       verRepo,
       {} as Repository<AuditLog>,
-      {} as Repository<AgentRun>,
       dataSource,
       new VerificationEventsService(),
     );
@@ -148,7 +143,6 @@ describe('VerificationReviewService', () => {
     const service = new VerificationReviewService(
       verRepo,
       {} as Repository<AuditLog>,
-      {} as Repository<AgentRun>,
       {} as DataSource,
       new VerificationEventsService(),
     );
@@ -160,48 +154,5 @@ describe('VerificationReviewService', () => {
         editor,
       ),
     ).rejects.toThrow(ConflictException);
-  });
-
-  it('aggregates telemetry totals across all agent runs', async () => {
-    const verRepo = {
-      exists: vi.fn().mockResolvedValue(true),
-    } as unknown as Repository<Verification>;
-
-    const runsRepo = {
-      find: vi.fn().mockResolvedValue([
-        {
-          agentName: 'EXTRACTOR',
-          promptTokens: 100,
-          completionTokens: 50,
-          estimatedCostUsd: 0.000045,
-          latencyMs: 300,
-        },
-        {
-          agentName: 'LEGAL_RISK',
-          promptTokens: 200,
-          completionTokens: 80,
-          estimatedCostUsd: 0.000078,
-          latencyMs: 500,
-        },
-      ]),
-    } as unknown as Repository<AgentRun>;
-
-    const service = new VerificationReviewService(
-      verRepo,
-      {} as Repository<AuditLog>,
-      runsRepo,
-      {} as DataSource,
-      new VerificationEventsService(),
-    );
-
-    const telemetry = await service.getTelemetry('ver-1');
-
-    expect(telemetry.summary).toEqual({
-      totalPromptTokens: 300,
-      totalCompletionTokens: 130,
-      totalEstimatedCostUsd: 0.000123,
-      totalLatencyMs: 800,
-    });
-    expect(telemetry.runs).toHaveLength(2);
   });
 });

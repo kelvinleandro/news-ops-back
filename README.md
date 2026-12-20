@@ -2,7 +2,7 @@
 
 Backend built with **NestJS 12**, **LangGraph / LangChain**, **PostgreSQL + `pgvector`**, **BullMQ + Redis**, **MCP Client**, and **Server-Sent Events (SSE)** simulating an internal fact-checking and editorial verification platform for a major newsroom (inspired by Globo / G1 workflows).
 
-Instead of a generic chatbot, this system executes a **stateful multi-agent verification pipeline** on raw journalistic drafts (**text or PDF**), grounding every verdict in real editorial archive memory (RAG), external Brazilian news portals via **Model Context Protocol (MCP)**, and public government APIs (**IBGE**, **Câmara dos Deputados**, optional **Portal da Transparência**) — finishing with **Human-in-the-Loop** editorial sign-off, role-based access control (`REPORTER` vs. `EDITOR`), immutable audit trails, and per-agent AI observability.
+Instead of a generic chatbot, this system executes a **stateful multi-agent verification pipeline** on raw journalistic drafts (**text or PDF**), grounding every verdict in real editorial archive memory (RAG), external Brazilian news portals via **Model Context Protocol (MCP)**, and public government APIs (**IBGE**, **Câmara dos Deputados**, optional **Portal da Transparência**) — finishing with **Human-in-the-Loop** editorial sign-off, role-based access control (`REPORTER` vs. `EDITOR`), immutable audit trails, and automated **Langfuse + OpenTelemetry** LLM/agent observability.
 
 ---
 
@@ -22,7 +22,8 @@ flowchart LR
   end
 
   Worker --> LangGraph
-  LangGraph --> DB[("PostgreSQL 16 + pgvector<br/>claims · evidences · legal_flags<br/>agent_runs · audit_logs")]
+  LangGraph -->|OTel Traces| Langfuse["Langfuse Observability<br/>(Prompts · Tools · Tokens · Cost)"]
+  LangGraph --> DB[("PostgreSQL 16 + pgvector<br/>claims · evidences · legal_flags<br/>audit_logs")]
   DB --> Review["Human-in-the-Loop Review<br/>REPORTER / EDITOR RBAC"]
 ```
 
@@ -43,7 +44,7 @@ flowchart LR
 - **Real-Time Progress Streaming (SSE):** `GET /verifications/:id/events` emits live stage transitions (`EXTRACTING_CLAIMS` → `CHECKING_ARCHIVE` → `CHECKING_OFFICIAL_SOURCES` → `ASSESSING_LEGAL_RISK` → `AWAITING_REVIEW`).
 - **Human-in-the-Loop & Lightweight RBAC:** Seeded `REPORTER` and `EDITOR` accounts using HS256 JWT (`jose`) and timing-safe `crypto.scrypt` password verification. Verifications flagged with `overallLegalRisk = HIGH` **block `REPORTER` approval (`403 Forbidden`)** and require `EDITOR` sign-off.
 - **Immutable Audit Trail:** `audit_logs` is strictly append-only, recording a snapshot of what the AI suggested (`aiSnapshot`) alongside the human decision (`humanDecision`), actor, role, and rationale.
-- **AI Observability (V1):** Every agent node records model, `promptTokens`, `completionTokens`, dynamic USD cost via `@pydantic/genai-prices`, `latencyMs`, and `toolCalls` in `agent_runs` — exposed via `GET /verifications/:id/telemetry`.
+- **Automated AI Observability (Langfuse + OpenTelemetry):** Every LangGraph execution attaches an isolated `@langfuse/langchain` `CallbackHandler` (grouped by `sessionId: verificationId` and `userId`) backed by `@langfuse/otel` + `NodeTracerProvider`, automatically capturing all 4 nodes, prompts/completions, tool inputs & raw outputs, latency, tokens, and cost — with graceful no-op when `LANGFUSE_ENABLED=false`.
 
 ---
 
@@ -53,7 +54,7 @@ flowchart LR
 - **Backend Framework:** NestJS 12, `StandardSchemaValidationPipe` (Zod v4), `@nestjs/swagger`
 - **Database & Vector Search:** PostgreSQL 16 + `pgvector`, TypeORM (explicit migrations, `synchronize: false`)
 - **Queue & Streaming:** Redis 7, BullMQ (`@nestjs/bullmq`), Native NestJS SSE
-- **AI & Tooling:** LangGraph (`@langchain/langgraph`), LangChain OpenAI (`@langchain/openai`), `@langchain/mcp-adapters`, `@pydantic/genai-prices`, `unpdf`
+- **AI & Tooling:** LangGraph (`@langchain/langgraph`), LangChain OpenAI (`@langchain/openai`), `@langchain/mcp-adapters`, Langfuse (`@langfuse/langchain`, `@langfuse/otel`, `@opentelemetry/sdk-trace-node`), `unpdf`
 - **Testing & Quality:** Vitest 4, Supertest 7, `oxlint --type-aware`, Prettier 3
 
 ---
@@ -129,11 +130,10 @@ If the MCP server is disabled or unreachable, `McpNewsClientService` logs a warn
 | `POST` | `/verifications` | `REPORTER`, `EDITOR` | Submit raw text for async verification (`202 Accepted`) |
 | `POST` | `/verifications/upload` | `REPORTER`, `EDITOR` | Upload PDF (`multipart/form-data`, max 10 MB, `202 Accepted`) |
 | `GET` | `/verifications` | Authenticated | Paginated list of verifications (filter by `status` / `risk`) |
-| `GET` | `/verifications/:id` | Authenticated | Full verification details, claims, evidences, legal flags & telemetry summary |
+| `GET` | `/verifications/:id` | Authenticated | Full verification details, claims, evidences, legal flags & audit logs |
 | `GET` | `/verifications/:id/events` | Authenticated | Real-time SSE stream of pipeline stage progress |
 | `POST` | `/verifications/:id/review` | `REPORTER`, `EDITOR` | Submit Human-in-the-Loop decision (`HIGH` risk requires `EDITOR`) |
 | `GET` | `/verifications/:id/audit` | Authenticated | Immutable chronological audit log (`aiSnapshot` vs. `humanDecision`) |
-| `GET` | `/verifications/:id/telemetry` | Authenticated | Per-agent token usage, dynamic USD cost, latency, and tool calls |
 
 ---
 
@@ -164,6 +164,6 @@ src/
     ├── health/            # GET /health (Postgres + Redis)
     ├── auth/              # JWT auth, scrypt hashing, global guards & @Roles()
     ├── archive/           # Editorial RAG (chunking, OpenAI embeddings, pgvector)
-    ├── agents/            # LangGraph StateGraph, 4 agents, MCP client, IBGE/Câmara tools, telemetry
-    └── verifications/     # PDF parser, BullMQ worker, SSE stream, review, audit & telemetry API
+    ├── agents/            # LangGraph StateGraph, 4 agents, Langfuse tracing, MCP client, IBGE/Câmara tools
+    └── verifications/     # PDF parser, BullMQ worker, SSE stream, review & immutable audit API
 ```

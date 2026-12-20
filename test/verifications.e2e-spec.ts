@@ -18,7 +18,6 @@ import { JwtAuthGuard, RolesGuard } from '../src/modules/auth/auth.guards.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
 import { User } from '../src/modules/auth/entities/user.entity.js';
 import { hashPassword } from '../src/modules/auth/password.util.js';
-import { AgentRun } from '../src/modules/verifications/entities/agent-run.entity.js';
 import { AuditLog } from '../src/modules/verifications/entities/audit-log.entity.js';
 import { Verification } from '../src/modules/verifications/entities/verification.entity.js';
 import { PdfParserService } from '../src/modules/verifications/pdf-parser.service.js';
@@ -35,7 +34,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
 
   const users = new Map<string, User>();
   const verifications = new Map<string, Verification>();
-  const agentRuns: AgentRun[] = [];
   const auditLogs: AuditLog[] = [];
   const queuedJobs: Array<{ name: string; data: unknown }> = [];
 
@@ -80,7 +78,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
         fileName: null,
         claims: [],
         legalFlags: [],
-        agentRuns: [],
         auditLogs: [],
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -94,7 +91,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
         const v = verifications.get(where.id);
         if (!v) return null;
         return Object.assign(v, {
-          agentRuns: agentRuns.filter((r) => r.verificationId === v.id),
           auditLogs: auditLogs.filter((l) => l.verificationId === v.id),
         });
       }),
@@ -106,12 +102,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
     const auditRepo = {
       find: vi.fn(async ({ where }: { where: { verificationId: string } }) =>
         auditLogs.filter((l) => l.verificationId === where.verificationId),
-      ),
-    };
-
-    const agentRunRepo = {
-      find: vi.fn(async ({ where }: { where: { verificationId: string } }) =>
-        agentRuns.filter((r) => r.verificationId === where.verificationId),
       ),
     };
 
@@ -167,7 +157,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
         { provide: getRepositoryToken(User), useValue: userRepo },
         { provide: getRepositoryToken(Verification), useValue: verificationRepo },
         { provide: getRepositoryToken(AuditLog), useValue: auditRepo },
-        { provide: getRepositoryToken(AgentRun), useValue: agentRunRepo },
         { provide: DataSource, useValue: fakeDataSource },
         { provide: getQueueToken(VERIFICATION_QUEUE_NAME), useValue: fakeQueue },
         {
@@ -195,7 +184,7 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
     await app.close();
   });
 
-  it('runs the full auth, submission (text & PDF), RBAC review, audit, and telemetry flow', async () => {
+  it('runs the full auth, submission (text & PDF), RBAC review, and audit flow', async () => {
     // 1. Unauthenticated request returns 401
     await request(app.getHttpServer()).get('/auth/me').expect(401);
 
@@ -269,20 +258,6 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
       claims: [{ verdict: 'CONTRADICTED' }] as Verification['claims'],
       legalFlags: [{ severity: 'HIGH' }] as Verification['legalFlags'],
     });
-    agentRuns.push({
-      id: randomUUID(),
-      verificationId,
-      agentName: 'EXTRACTOR',
-      model: 'gpt-4o-mini',
-      status: 'SUCCESS',
-      promptTokens: 150,
-      completionTokens: 60,
-      estimatedCostUsd: 0.000059,
-      latencyMs: 320,
-      toolCalls: [],
-      errorMessage: null,
-      createdAt: new Date(),
-    } as AgentRun);
 
     // 8. REPORTER is blocked (403) from approving HIGH legal risk
     await request(app.getHttpServer())
@@ -302,20 +277,16 @@ describe('Verifications & Auth HTTP Flow (e2e)', () => {
       .expect(200);
     expect((reviewRes.body as { status: string }).status).toBe('APPROVED');
 
-    // 10. Audit trail & Telemetry endpoints return structured data
+    // 10. Audit trail returns immutable log; removed /telemetry endpoint returns 404
     const auditRes = await request(app.getHttpServer())
       .get(`/verifications/${verificationId}/audit`)
       .set('Authorization', `Bearer ${edToken}`)
       .expect(200);
     expect((auditRes.body as { logs: unknown[] }).logs).toHaveLength(1);
 
-    const telemetryRes = await request(app.getHttpServer())
+    await request(app.getHttpServer())
       .get(`/verifications/${verificationId}/telemetry`)
       .set('Authorization', `Bearer ${edToken}`)
-      .expect(200);
-    expect(
-      (telemetryRes.body as { summary: { totalPromptTokens: number } }).summary
-        .totalPromptTokens,
-    ).toBe(150);
+      .expect(404);
   });
 });

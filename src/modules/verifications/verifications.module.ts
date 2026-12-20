@@ -2,7 +2,6 @@ import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentsModule } from '../agents/agents.module.js';
-import { AgentRun } from './entities/agent-run.entity.js';
 import { AuditLog } from './entities/audit-log.entity.js';
 import { Claim } from './entities/claim.entity.js';
 import { Evidence } from './entities/evidence.entity.js';
@@ -25,7 +24,6 @@ import {
       Claim,
       Evidence,
       LegalFlag,
-      AgentRun,
       AuditLog,
     ]),
     BullModule.registerQueue({
