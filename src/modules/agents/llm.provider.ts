@@ -23,7 +23,7 @@ export const agentChatModelProviders: Provider[] = [
         model: new ChatOpenAI({
           apiKey: config.get('OPENAI_API_KEY', { infer: true }),
           model: modelName,
-          temperature: 0,
+          // temperature: 0,
         }),
       };
     },
@@ -38,7 +38,7 @@ export const agentChatModelProviders: Provider[] = [
         model: new ChatOpenAI({
           apiKey: config.get('OPENAI_API_KEY', { infer: true }),
           model: modelName,
-          temperature: 0,
+          // temperature: 0,
         }),
       };
     },
